@@ -311,7 +311,7 @@ function SetupNotice() {
         <div className="auth-form">
           <h2>Falta conectar Supabase</h2>
           <p className="muted">Crea un archivo <code>.env</code> (o agrega las variables en Vercel) con:</p>
-          <pre className="code">VITE_SUPABASE_URL=...{'\n'}VITE_SUPABASE_ANON_KEY=...</pre>
+          <pre className="code">SUPABASE_URL=...{'\n'}SUPABASE_ANON_KEY=...</pre>
           <p className="muted">Los pasos completos están en el README del proyecto.</p>
         </div>
       </section>
