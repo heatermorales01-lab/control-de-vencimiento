@@ -1,0 +1,15 @@
+{
+  "name": "Control de vencimiento",
+  "short_name": "Vencimientos",
+  "description": "Controla la fecha de vencimiento de tus alimentos y tu lista de compras.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F2F6F0",
+  "theme_color": "#123B33",
+  "lang": "es",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

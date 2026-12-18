@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, isConfigured } from './lib/supabase'
 import { freshness } from './lib/utils'
 import Auth from './components/Auth'
@@ -6,6 +6,7 @@ import Logo from './components/Logo'
 import ItemCard from './components/ItemCard'
 import ItemForm from './components/ItemForm'
 import History from './components/History'
+import ShoppingList from './components/ShoppingList'
 import Settings from './components/Settings'
 
 const DEFAULT_SETTINGS = { display_name: '', alert_days: 7 }
@@ -35,22 +36,30 @@ function Main({ user }) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState(null) // null | {} | item
-  const [toast, setToast] = useState('')
+  const [shopping, setShopping] = useState([])
+  const [buyQueue, setBuyQueue] = useState([])
+  const [buyTotal, setBuyTotal] = useState(0)
+  const [showFilters, setShowFilters] = useState(false)
+  const [toast, setToast] = useState(null)
+  const toastTimer = useRef(null)
   const [filters, setFilters] = useState({ q: '', cat: 'all', state: 'all', loc: 'all', sort: 'expiry' })
   const [notifPermission, setNotifPermission] = useState('Notification' in window ? Notification.permission : 'denied')
 
-  const notify = useCallback((msg) => {
-    setToast(msg)
-    setTimeout(() => setToast(''), 3500)
+  const notify = useCallback((msg, action) => {
+    clearTimeout(toastTimer.current)
+    setToast({ msg, action })
+    toastTimer.current = setTimeout(() => setToast(null), action ? 6000 : 3500)
   }, [])
 
   const load = useCallback(async () => {
-    const [s, c, i] = await Promise.all([
+    const [s, c, i, sh] = await Promise.all([
       supabase.from('user_settings').select('*').eq('user_id', user.id).maybeSingle(),
       supabase.from('categories').select('*').order('name'),
       supabase.from('food_items').select('*').order('expiry_date'),
+      supabase.from('shopping_items').select('*').order('created_at'),
     ])
-    if (s.error || c.error || i.error) notify('No se pudieron cargar tus datos. ¿Ejecutaste el SQL en Supabase?')
+    const err = s.error || c.error || i.error || sh.error
+    if (err) { console.error(err); notify(`No se pudieron cargar tus datos: ${err.message}`) }
     if (s.data) setSettings(s.data)
     else {
       // Cuentas creadas antes del trigger: crear ajustes al vuelo
@@ -59,10 +68,16 @@ function Main({ user }) {
     }
     setCategories(c.data || [])
     setItems(i.data || [])
+    setShopping(sh.data || [])
     setLoading(false)
   }, [user, notify])
 
   useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    document.body.style.overflow = form ? 'hidden' : ''
+    return () => { document.body.style.overflow = '' }
+  }, [form])
 
   const alertDays = settings.alert_days
   const catOf = useCallback((id) => categories.find((c) => c.id === id), [categories])
@@ -117,13 +132,73 @@ function Main({ user }) {
       if (error) return notify('No se pudo guardar el cambio.')
       setItems((l) => l.map((i) => (i.id === data.id ? data : i)))
       notify('Cambios guardados')
+      setForm(null)
     } else {
       const { data, error } = await supabase.from('food_items').insert({ ...values, user_id: user.id }).select().single()
       if (error) return notify('No se pudo agregar el alimento.')
       setItems((l) => [...l, data])
       notify('Alimento agregado')
+      if (form?.shoppingId) {
+        // Viene de la lista de compras: se saca de la lista y se sigue con el siguiente
+        await supabase.from('shopping_items').delete().eq('id', form.shoppingId)
+        setShopping((l) => l.filter((x) => x.id !== form.shoppingId))
+        nextInQueue(form.shoppingId)
+      } else {
+        setForm(null)
+      }
     }
+  }
+
+  /* ---------- lista de compras ---------- */
+  const prefill = (s) => ({ shoppingId: s.id, name: s.name, category_id: s.category_id, quantity: s.quantity, unit: s.unit })
+
+  function nextInQueue(doneId) {
+    const rest = buyQueue.filter((x) => x.id !== doneId)
+    setBuyQueue(rest)
+    setForm(rest.length ? prefill(rest[0]) : null)
+  }
+
+  function cancelForm() {
+    setBuyQueue([])
     setForm(null)
+  }
+
+  function startBuy() {
+    const checked = shopping.filter((x) => x.checked)
+    if (!checked.length) return
+    setBuyQueue(checked)
+    setBuyTotal(checked.length)
+    setForm(prefill(checked[0]))
+  }
+
+  async function addShopping(v) {
+    if (shopping.some((x) => !x.checked && x.name.toLowerCase() === v.name.toLowerCase())) {
+      return notify('Ya está en tu lista de compras')
+    }
+    const { data, error } = await supabase.from('shopping_items').insert({ ...v, user_id: user.id }).select().single()
+    if (error) return notify('No se pudo agregar a la lista de compras.')
+    setShopping((l) => [...l, data])
+    notify('Agregado a la lista de compras')
+  }
+
+  async function toggleShopping(item) {
+    const checked = !item.checked
+    setShopping((l) => l.map((x) => (x.id === item.id ? { ...x, checked } : x)))
+    const { error } = await supabase.from('shopping_items').update({ checked }).eq('id', item.id)
+    if (error) { notify('No se pudo actualizar la lista.'); load() }
+  }
+
+  async function removeShopping(item) {
+    setShopping((l) => l.filter((x) => x.id !== item.id))
+    const { error } = await supabase.from('shopping_items').delete().eq('id', item.id)
+    if (error) { notify('No se pudo quitar de la lista.'); load() }
+  }
+
+  async function clearChecked() {
+    const ids = shopping.filter((x) => x.checked).map((x) => x.id)
+    setShopping((l) => l.filter((x) => !x.checked))
+    const { error } = await supabase.from('shopping_items').delete().in('id', ids)
+    if (error) { notify('No se pudo limpiar la lista.'); load() }
   }
 
   async function deleteItem(item) {
@@ -140,7 +215,10 @@ function Main({ user }) {
     const { data, error } = await supabase.from('food_items').update(patch).eq('id', item.id).select().single()
     if (error) return notify('No se pudo actualizar.')
     setItems((l) => l.map((i) => (i.id === data.id ? data : i)))
-    notify(status === 'consumed' ? 'Marcado como consumido' : 'Marcado como descartado')
+    notify(
+      status === 'consumed' ? 'Marcado como consumido' : 'Marcado como descartado',
+      { label: 'Agregar a compras', run: () => addShopping({ name: item.name, category_id: item.category_id, quantity: 1, unit: item.unit }) }
+    )
   }
 
   async function restoreItem(item) {
@@ -182,9 +260,12 @@ function Main({ user }) {
     setNotifPermission(p)
   }
 
+  const pendingShop = shopping.filter((x) => !x.checked).length
+  const titles = { inventario: 'Tu inventario', compras: 'Lista de compras', historial: 'Historial', ajustes: 'Ajustes' }
   const greeting = settings.display_name ? `Hola, ${settings.display_name}` : 'Hola'
   const nav = [
     ['inventario', 'Inventario', 'M3 9l9-6 9 6v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M9 21V12h6v9'],
+    ['compras', 'Compras', 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 8H6 M9 20.5h.01 M17 20.5h.01'],
     ['historial', 'Historial', 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2'],
     ['ajustes', 'Ajustes', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'],
   ]
@@ -199,6 +280,7 @@ function Main({ user }) {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
               <span>{label}</span>
               {id === 'inventario' && urgent.length > 0 && <b className="badge">{urgent.length}</b>}
+              {id === 'compras' && pendingShop > 0 && <b className="badge neutral">{pendingShop}</b>}
             </button>
           ))}
         </nav>
@@ -208,7 +290,7 @@ function Main({ user }) {
         <header className="topbar">
           <div>
             <p className="muted">{greeting}</p>
-            <h1>{tab === 'inventario' ? 'Tu inventario' : tab === 'historial' ? 'Historial' : 'Ajustes'}</h1>
+            <h1>{titles[tab]}</h1>
           </div>
           {tab === 'inventario' && <button className="btn primary" onClick={() => setForm({})}>+ Agregar alimento</button>}
         </header>
@@ -232,8 +314,11 @@ function Main({ user }) {
               </section>
             )}
 
-            <section className="filters" aria-label="Filtros">
+            <section className={`filters ${showFilters ? 'open' : ''}`} aria-label="Filtros">
               <input type="search" placeholder="Buscar alimento" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} aria-label="Buscar alimento" />
+              <button className="btn filters-toggle" onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>
+                Filtros{(filters.cat !== 'all' || filters.loc !== 'all' || filters.sort !== 'expiry') ? ' •' : ''}
+              </button>
               <select value={filters.cat} onChange={(e) => setFilters({ ...filters, cat: e.target.value })} aria-label="Categoría">
                 <option value="all">Categorías</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>)}
@@ -263,8 +348,17 @@ function Main({ user }) {
               </div>
             )}
           </>
+        ) : tab === 'compras' ? (
+          <ShoppingList
+            list={shopping} categories={categories} items={items}
+            onAdd={addShopping} onToggle={toggleShopping} onDelete={removeShopping}
+            onClearChecked={clearChecked} onMoveChecked={startBuy}
+          />
         ) : tab === 'historial' ? (
-          <History items={items} categories={categories} onRestore={restoreItem} />
+          <History
+            items={items} categories={categories} onRestore={restoreItem}
+            onBuyAgain={(i) => addShopping({ name: i.name, category_id: i.category_id, quantity: 1, unit: i.unit })}
+          />
         ) : (
           <Settings
             settings={settings} categories={categories} email={user.email}
@@ -281,6 +375,7 @@ function Main({ user }) {
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
             <span>{label}</span>
             {id === 'inventario' && urgent.length > 0 && <b className="badge">{urgent.length}</b>}
+            {id === 'compras' && pendingShop > 0 && <b className="badge neutral">{pendingShop}</b>}
           </button>
         ))}
       </nav>
@@ -288,9 +383,22 @@ function Main({ user }) {
       {tab === 'inventario' && <button className="fab" onClick={() => setForm({})} aria-label="Agregar alimento">+</button>}
 
       {form && (
-        <ItemForm item={form.id ? form : null} categories={categories} onSave={saveItem} onDelete={deleteItem} onCancel={() => setForm(null)} />
+        <ItemForm
+          key={form.id || form.shoppingId || 'nuevo'}
+          item={form} categories={categories}
+          queueInfo={form.shoppingId && buyQueue.length ? { pos: buyTotal - buyQueue.length + 1, total: buyTotal } : null}
+          onSave={saveItem} onDelete={deleteItem}
+          onSkip={() => nextInQueue(form.shoppingId)} onCancel={cancelForm}
+        />
       )}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast.msg}</span>
+          {toast.action && (
+            <button onClick={() => { toast.action.run(); setToast(null) }}>{toast.action.label}</button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

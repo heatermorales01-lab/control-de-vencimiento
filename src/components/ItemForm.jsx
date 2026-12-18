@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { LOCATIONS, UNITS, addDays, toISO, startOfToday } from '../lib/utils'
 
-export default function ItemForm({ item, categories, onSave, onDelete, onCancel }) {
+export default function ItemForm({ item, categories, queueInfo, onSave, onDelete, onSkip, onCancel }) {
   const editing = Boolean(item?.id)
   const [f, setF] = useState({
     name: item?.name || '',
@@ -34,7 +34,10 @@ export default function ItemForm({ item, categories, onSave, onDelete, onCancel 
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       <form className="modal" onSubmit={submit} role="dialog" aria-modal="true" aria-label={editing ? 'Editar alimento' : 'Agregar alimento'}>
         <header className="modal-head">
-          <h2>{editing ? 'Editar alimento' : 'Agregar alimento'}</h2>
+          <div>
+            <h2>{editing ? 'Editar alimento' : 'Agregar alimento'}</h2>
+            {queueInfo && <p className="muted">Compra {queueInfo.pos} de {queueInfo.total}: pon la fecha de vencimiento</p>}
+          </div>
           <button type="button" className="icon-btn" onClick={onCancel} aria-label="Cerrar">✕</button>
         </header>
 
@@ -99,6 +102,7 @@ export default function ItemForm({ item, categories, onSave, onDelete, onCancel 
             <button type="button" className="btn danger" onClick={() => onDelete(item)}>Eliminar</button>
           )}
           <span className="spacer" />
+          {queueInfo && <button type="button" className="btn ghost" onClick={onSkip}>Omitir</button>}
           <button type="button" className="btn ghost" onClick={onCancel}>Cancelar</button>
           <button className="btn primary" disabled={busy || !f.expiry_date}>{editing ? 'Guardar cambios' : 'Agregar alimento'}</button>
         </footer>

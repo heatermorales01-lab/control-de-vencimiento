@@ -1,6 +1,6 @@
 import { formatDate, formatQty } from '../lib/utils'
 
-export default function History({ items, categories, onRestore }) {
+export default function History({ items, categories, onRestore, onBuyAgain }) {
   const catOf = (id) => categories.find((c) => c.id === id)
   const closed = items
     .filter((i) => i.status !== 'active')
@@ -35,7 +35,10 @@ export default function History({ items, categories, onRestore }) {
               </p>
             </div>
             <span className={`tag ${i.status}`}>{i.status === 'consumed' ? 'Consumido' : 'Descartado'}</span>
-            <button className="btn small ghost" onClick={() => onRestore(i)}>Restaurar</button>
+            <div className="history-actions">
+              <button className="btn small" onClick={() => onBuyAgain(i)}>Comprar de nuevo</button>
+              <button className="btn small ghost" onClick={() => onRestore(i)}>Restaurar</button>
+            </div>
           </li>
         ))}
       </ul>

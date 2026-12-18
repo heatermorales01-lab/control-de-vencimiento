@@ -42,10 +42,26 @@ create table if not exists public.food_items (
 create index if not exists food_items_user_status_expiry_idx
   on public.food_items (user_id, status, expiry_date);
 
+-- 3b. Lista de compras --------------------------------------------------
+create table if not exists public.shopping_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  category_id uuid references public.categories(id) on delete set null,
+  quantity numeric not null default 1 check (quantity > 0),
+  unit text not null default 'unidad',
+  checked boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists shopping_items_user_idx
+  on public.shopping_items (user_id, checked);
+
 -- 4. Seguridad por fila (cada persona solo ve lo suyo) -------------------
 alter table public.user_settings enable row level security;
 alter table public.categories enable row level security;
 alter table public.food_items enable row level security;
+alter table public.shopping_items enable row level security;
 
 drop policy if exists "settings_own" on public.user_settings;
 create policy "settings_own" on public.user_settings
@@ -58,6 +74,16 @@ create policy "categories_own" on public.categories
 drop policy if exists "food_items_own" on public.food_items;
 create policy "food_items_own" on public.food_items
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "shopping_items_own" on public.shopping_items;
+create policy "shopping_items_own" on public.shopping_items
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- 4b. Permisos para la API (necesarios en proyectos nuevos de Supabase) ---
+grant usage on schema public to authenticated;
+grant select, insert, update, delete
+  on public.user_settings, public.categories, public.food_items, public.shopping_items
+  to authenticated;
 
 -- 5. Al registrarse un usuario: crear sus ajustes y categorías base -------
 create or replace function public.handle_new_user()
